@@ -189,7 +189,47 @@ def bonus_outputs(s: KitState) -> dict:
     """★ BONUS: when the task is "vendor_email" (and after the AP manager approved), write a short, polite
     email to the vendor (address in D["vendors"]) about the disputed invoice: what is wrong, the evidence,
     and what you need from them. Return {"email": {"to": ..., "subject": ..., "body": ...}}."""
-    return {}
+    if (s.get("intent") or {}).get("task") != "vendor_email":
+        return {}
+    decision = s.get("decision") or {}
+    if not decision.get("approved"):
+        return {}
+
+    exceptions = (s.get("facts") or {}).get("exceptions", [])
+    if not exceptions:
+        return {}
+
+    exception = exceptions[0]
+    invoice_id = exception.get("invoice", "")
+    invoice = INV.get(invoice_id)
+    if not invoice:
+        return {}
+
+    vendor = invoice["vendor"]
+    address = D["vendors"].get(vendor)
+    if not address:
+        raise ValueError(f"No vendor email address found for {vendor!r}")
+
+    evidence = {
+        "invoice": invoice,
+        "exception": exception,
+        "purchase_order": PO.get(invoice["po_id"]),
+        "goods_receipt": GRN.get(invoice["po_id"]),
+        "bank_payments": [b for b in D["bank_statement"] if b["ref"] == invoice_id],
+    }
+    body = chat_model(max_tokens=180).invoke(
+        "Draft a short, polite email to the vendor about this disputed invoice. State the issue and "
+        "supporting evidence, and ask the vendor to review it and provide a credit note or correction. "
+        "Use only the supplied facts; do not invent details. Do not include an email subject or recipient.\n"
+        + json.dumps(evidence, default=str)
+    ).content
+    return {
+        "email": {
+            "to": address,
+            "subject": f"Review requested: {invoice_id}",
+            "body": body,
+        }
+    }
 
 
 refuse = make_refuse(KIT["scope"])
